@@ -1,0 +1,497 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Corrida Turbo</title>
+<style>
+* { box-sizing:border-box; }
+body {
+ margin:0;
+ min-height:100vh;
+ background:radial-gradient(circle at top,#243b55,#080e19 75%);
+ color:white;
+ font-family:Arial,sans-serif;
+ text-align:center;
+ overflow-x:hidden;
+}
+h1 {
+ margin:18px 0 5px;
+ color:#facc15;
+ font-size:32px;
+ text-shadow:0 0 20px #facc1580;
+}
+.subtitle { color:#9ca3af; margin-bottom:15px; }
+.hud {
+ display:flex;
+ justify-content:center;
+ gap:12px;
+ margin:12px auto;
+ flex-wrap:wrap;
+}
+.panel {
+ background:#ffffff12;
+ border:1px solid #ffffff25;
+ border-radius:12px;
+ padding:10px 20px;
+ min-width:105px;
+}
+.panel small { color:#9ca3af; display:block; }
+.panel strong { font-size:21px; color:#facc15; }
+.game-container {
+ position:relative;
+ width:min(94vw,420px);
+ margin:auto;
+ border:3px solid #ffffff40;
+ border-radius:18px;
+ overflow:hidden;
+ box-shadow:0 0 35px #000a;
+ background:#245b31;
+}
+canvas {
+ display:block;
+ width:100%;
+ height:auto;
+}
+.overlay {
+ position:absolute;
+ inset:0;
+ display:flex;
+ flex-direction:column;
+ justify-content:center;
+ align-items:center;
+ background:#050b19c9;
+ backdrop-filter:blur(5px);
+}
+.overlay h2 { color:#facc15; font-size:34px; }
+.overlay p { color:#ddd; padding:0 15px; }
+.hidden { display:none; }
+button {
+ border:0;
+ border-radius:12px;
+ padding:13px 23px;
+ margin:6px;
+ background:#facc15;
+ color:#111827;
+ font-weight:bold;
+ font-size:17px;
+ cursor:pointer;
+ transition:.15s;
+}
+button:active { transform:scale(.92); }
+.controls {
+ display:flex;
+ justify-content:center;
+ gap:35px;
+ margin:15px;
+}
+.controls button {
+ width:85px;
+ height:65px;
+ font-size:28px;
+ background:#26364c;
+ color:white;
+ border:2px solid #64748b;
+ touch-action:none;
+}
+#pause {
+ background:#334155;
+ color:white;
+}
+.info { color:#94a3b8; font-size:13px; margin:15px; }
+</style>
+</head>
+<body>
+
+<h1>🏎️ CORRIDA TURBO</h1>
+<div class="subtitle">Desvie dos carros e conquiste o recorde!</div>
+
+<div class="hud">
+ <div class="panel">
+  <small>PONTUAÇÃO</small>
+  <strong id="score">0</strong>
+ </div>
+ <div class="panel">
+  <small>VELOCIDADE</small>
+  <strong id="speed">1x</strong>
+ </div>
+ <div class="panel">
+  <small>RECORDE</small>
+  <strong id="record">0</strong>
+ </div>
+</div>
+
+<div class="game-container">
+ <canvas id="game" width="420" height="650"></canvas>
+
+ <div class="overlay" id="start">
+  <h2>🏁 CORRIDA!</h2>
+  <p>Use as setinhas para controlar seu carro.</p>
+  <button onclick="startGame()">COMEÇAR JOGO</button>
+ </div>
+
+ <div class="overlay hidden" id="end">
+  <h2>💥 GAME OVER</h2>
+  <p id="finalScore"></p>
+  <button onclick="startGame()">JOGAR NOVAMENTE</button>
+ </div>
+
+ <div class="overlay hidden" id="paused">
+  <h2>⏸️ PAUSADO</h2>
+  <button onclick="togglePause()">CONTINUAR</button>
+ </div>
+</div>
+
+<div class="controls">
+ <button id="left">⬅️</button>
+ <button id="right">➡️</button>
+ <button id="pause" onclick="togglePause()">Ⅱ</button>
+</div>
+
+<div class="info">
+ ⬅️ ➡️ Setinhas do teclado ou botões da tela
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+const W=420,H=650;
+const lanes=[105,210,315];
+
+let player={
+ x:210,target:210,y:520,
+ color:"#168bff"
+};
+
+let enemies=[];
+let particles=[];
+let trees=[];
+let score=0;
+let speed=260;
+let running=false;
+let paused=false;
+let lastTime=0;
+let spawnTimer=0;
+let roadOffset=0;
+let animationId=0;
+let keys={};
+let record=Number(localStorage.getItem("turboRecord")||0);
+
+document.getElementById("record").textContent=record;
+
+for(let i=0;i<14;i++){
+ trees.push({x:Math.random()<.5?20:400,y:Math.random()*650,size:12+Math.random()*12});
+}
+
+function roundedRect(x,y,w,h,r){
+ ctx.beginPath();
+ ctx.roundRect(x,y,w,h,r);
+}
+
+function drawCar(x,y,color,playerCar=false){
+ ctx.save();
+ ctx.translate(x,y);
+
+ // Sombra
+ ctx.fillStyle="#0008";
+ ctx.beginPath();
+ ctx.ellipse(0,8,27,40,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Rodas
+ ctx.fillStyle="#111";
+ roundedRect(-25,-28,9,22,4);ctx.fill();
+ roundedRect(16,-28,9,22,4);ctx.fill();
+ roundedRect(-25,15,9,22,4);ctx.fill();
+ roundedRect(16,15,9,22,4);ctx.fill();
+
+ // Carro
+ let gradient=ctx.createLinearGradient(-20,0,20,0);
+ gradient.addColorStop(0,"#111");
+ gradient.addColorStop(.25,color);
+ gradient.addColorStop(.7,color);
+ gradient.addColorStop(1,"#111");
+
+ ctx.fillStyle=gradient;
+ roundedRect(-19,-37,38,75,11);
+ ctx.fill();
+
+ // Vidro traseiro e dianteiro
+ ctx.fillStyle="#132d42";
+ roundedRect(-14,-27,28,17,5);ctx.fill();
+ ctx.fillStyle="#7dd3fc";
+ ctx.globalAlpha=.7;
+ roundedRect(-13,-5,26,17,4);ctx.fill();
+ ctx.globalAlpha=1;
+
+ // Reflexo
+ ctx.fillStyle="#ffffff65";
+ roundedRect(-13,-34,7,5,2);ctx.fill();
+
+ // Faróis
+ ctx.fillStyle=playerCar?"#fff7a0":"#ffaaaa";
+ ctx.fillRect(-14,30,8,5);
+ ctx.fillRect(6,30,8,5);
+
+ // Luzes traseiras
+ ctx.fillStyle="#ef4444";
+ ctx.fillRect(-14,-36,7,4);
+ ctx.fillRect(7,-36,7,4);
+
+ if(playerCar){
+  ctx.shadowColor="#38bdf8";
+  ctx.shadowBlur=18;
+  ctx.strokeStyle="#7dd3fc";
+  ctx.lineWidth=2;
+  roundedRect(-20,-38,40,77,11);
+  ctx.stroke();
+ }
+
+ ctx.restore();
+}
+
+function drawBackground(dt){
+ ctx.fillStyle="#246b39";
+ ctx.fillRect(0,0,W,H);
+
+ // Grama decorada
+ for(let i=0;i<20;i++){
+  ctx.fillStyle=i%2?"#27743e":"#2b8042";
+  ctx.fillRect(i*25,0,12,H);
+ }
+
+ // Árvores
+ trees.forEach(t=>{
+  t.y+=speed*dt*.8;
+  if(t.y>H+30)t.y=-30;
+
+  ctx.fillStyle="#583d28";
+  ctx.fillRect(t.x-3,t.y,7,13);
+
+  ctx.fillStyle="#14532d";
+  ctx.beginPath();
+  ctx.arc(t.x,t.y-5,t.size,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#22a34a";
+  ctx.beginPath();
+  ctx.arc(t.x-5,t.y-9,t.size*.55,0,Math.PI*2);
+  ctx.fill();
+ });
+
+ // Pista
+ ctx.fillStyle="#30343d";
+ ctx.fillRect(50,0,320,H);
+
+ // Bordas
+ ctx.fillStyle="#e5e7eb";
+ ctx.fillRect(48,0,5,H);
+ ctx.fillRect(367,0,5,H);
+
+ // Faixas laterais vermelhas e brancas
+ for(let y=-30;y<H;y+=55){
+  let yy=(y+roadOffset)%55;
+  ctx.fillStyle=Math.floor((y+roadOffset)/55)%2?"#ef4444":"white";
+  ctx.fillRect(50,yy,5,27);
+  ctx.fillRect(365,yy,5,27);
+ }
+
+ // Divisões da pista
+ ctx.strokeStyle="#ffffffc9";
+ ctx.lineWidth=4;
+ ctx.setLineDash([35,30]);
+ ctx.lineDashOffset=-roadOffset;
+ ctx.beginPath();
+ ctx.moveTo(157,0);ctx.lineTo(157,H);
+ ctx.moveTo(263,0);ctx.lineTo(263,H);
+ ctx.stroke();
+ ctx.setLineDash([]);
+
+ roadOffset=(roadOffset+speed*dt)%55;
+}
+
+function addParticles(x,y){
+ for(let i=0;i<14;i++){
+  particles.push({
+   x,y,
+   vx:(Math.random()-.5)*150,
+   vy:(Math.random()-.5)*150,
+   life:.6,
+   color:["#facc15","#fb923c","#ffffff"][i%3]
+  });
+ }
+}
+
+function drawParticles(dt){
+ particles.forEach(p=>{
+  p.x+=p.vx*dt;
+  p.y+=p.vy*dt;
+  p.life-=dt;
+  ctx.globalAlpha=Math.max(0,p.life/.6);
+  ctx.fillStyle=p.color;
+  ctx.beginPath();
+  ctx.arc(p.x,p.y,4,0,Math.PI*2);
+  ctx.fill();
+ });
+ ctx.globalAlpha=1;
+ particles=particles.filter(p=>p.life>0);
+}
+
+function spawnEnemy(){
+ const lane=lanes[Math.floor(Math.random()*3)];
+ const colors=["#ef4444","#a855f7","#f97316","#22c55e","#e5e7eb"];
+
+ enemies.push({
+  x:lane,
+  y:-70,
+  color:colors[Math.floor(Math.random()*colors.length)]
+ });
+}
+
+function update(dt){
+ // Movimento suave
+ player.x+=(player.target-player.x)*Math.min(1,dt*12);
+
+ drawBackground(dt);
+
+ // Carros inimigos
+ spawnTimer+=dt;
+ if(spawnTimer>Math.max(.48,1.15-score/4000)){
+  spawnEnemy();
+  spawnTimer=0;
+ }
+
+ enemies.forEach(e=>{
+  e.y+=speed*dt;
+  drawCar(e.x,e.y,e.color);
+
+  // Colisão
+  if(Math.abs(player.x-e.x)<34 &&
+     Math.abs(player.y-e.y)<57){
+   gameOver();
+  }
+ });
+
+ enemies=enemies.filter(e=>e.y<H+80);
+
+ // Carro do jogador
+ drawCar(player.x,player.y,player.color,true);
+
+ // Partículas e efeitos
+ drawParticles(dt);
+
+ score+=dt*12;
+ speed=260+Math.min(score*1.5,450);
+
+ document.getElementById("score").textContent=Math.floor(score);
+ document.getElementById("speed").textContent=
+  (speed/260).toFixed(1)+"x";
+}
+
+function loop(time){
+ if(!running || paused)return;
+
+ const dt=Math.min((time-lastTime)/1000,.035);
+ lastTime=time;
+
+ update(dt);
+
+ if(running&&!paused){
+  animationId=requestAnimationFrame(loop);
+ }
+}
+
+function startGame(){
+ cancelAnimationFrame(animationId);
+
+ score=0;
+ speed=260;
+ spawnTimer=0;
+ roadOffset=0;
+ enemies=[];
+ particles=[];
+ player.x=210;
+ player.target=210;
+ running=true;
+ paused=false;
+
+ document.getElementById("start").classList.add("hidden");
+ document.getElementById("end").classList.add("hidden");
+ document.getElementById("paused").classList.add("hidden");
+
+ lastTime=performance.now();
+ animationId=requestAnimationFrame(loop);
+}
+
+function gameOver(){
+ if(!running)return;
+
+ running=false;
+ addParticles(player.x,player.y);
+
+ if(Math.floor(score)>record){
+  record=Math.floor(score);
+  localStorage.setItem("turboRecord",record);
+ }
+ document.getElementById("record").textContent=record;
+ document.getElementById("finalScore").textContent=
+  "Sua pontuação: "+Math.floor(score)+" pontos!";
+
+ // Efeito de explosão
+ drawParticles(.01);
+
+ document.getElementById("end").classList.remove("hidden");
+}
+
+function togglePause(){
+ if(!running && !paused)return;
+
+ paused=!paused;
+ document.getElementById("paused").classList.toggle("hidden",!paused);
+
+ if(!paused){
+  lastTime=performance.now();
+  animationId=requestAnimationFrame(loop);
+ }else{
+  cancelAnimationFrame(animationId);
+ }
+}
+
+function move(direction){
+ if(!running || paused)return;
+
+ let index=lanes.indexOf(player.target);
+ if(index===-1)index=1;
+
+ index=Math.max(0,Math.min(2,index+direction));
+ player.target=lanes[index];
+}
+
+// Teclado
+document.addEventListener("keydown",e=>{
+ if(["ArrowLeft","ArrowRight"," "].includes(e.key))e.preventDefault();
+
+ if(e.key==="ArrowLeft"||e.key.toLowerCase()==="a")move(-1);
+ if(e.key==="ArrowRight"||e.key.toLowerCase()==="d")move(1);
+ if(e.key===" " && running)togglePause();
+});
+
+function bindButton(id,direction){
+ const btn=document.getElementById(id);
+ btn.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  move(direction);
+ });
+}
+
+bindButton("left",-1);
+bindButton("right",1);
+
+// Tela inicial
+drawBackground(0);
+drawCar(210,520,"#168bff",true);
+</script>
+</body>
+</html>
